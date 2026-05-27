@@ -1,11 +1,17 @@
 <template>
-  <div>
-    <p>repro: @nuxt/hints prettier formatter crashes on SVG &lt;foreignObject&gt;</p>
+  <main>
+    <h1>repro: @nuxt/hints htmlValidate crashes on SVG &lt;foreignObject&gt;</h1>
+    <p>
+      Expected: html-validate report stored, browser shows the devtools badge.
+      Actual: the Nitro <code>render:response</code> hook throws
+      <code>SyntaxError: Unexpected closing tag ":svg:foreignObject"</code>
+      because prettier's HTML parser can't follow the SVG → HTML namespace
+      switch.
+    </p>
     <!--
-      foreignObject is the cleanest way to get HTML-namespaced markup
-      inside an SVG (e.g. for real <img srcset> density picking inside
-      a clipped portrait). prettier's HTML parser can't follow the
-      namespace switch.
+      <foreignObject> is the only practical way to embed HTML-namespaced
+      markup (real <img srcset> density picking, real text wrapping) inside
+      an SVG container. Common for SVG-clipped portraits and content blocks.
     -->
     <svg
       width="200"
@@ -23,5 +29,5 @@
         </div>
       </foreignObject>
     </svg>
-  </div>
+  </main>
 </template>

@@ -1,38 +1,107 @@
-# Repro: `@nuxt/hints@1.1.2` `htmlValidate` crashes on SVG `<foreignObject>`
+# Repro: `@nuxt/hints@1.1.2` `htmlValidate` Nitro plugin crashes on SVG `<foreignObject>`
 
-Minimal Nuxt 4 project showing that the `htmlValidate` hint feature pipes every SSR HTML response through `prettier.format` before validation, and prettier's HTML parser crashes on the SVG → HTML namespace switch inside `<foreignObject>`.
+Minimal Nuxt 4 project showing that the `htmlValidate` hint feature pipes
+every SSR HTML response through `prettier.format(..., { parser: 'html' })`
+before handing it to html-validate. Prettier's HTML parser cannot follow
+the SVG → HTML namespace transition inside `<foreignObject>`, so the
+`render:response` hook throws and validation never runs.
 
-## What you should see
+## Steps to reproduce
 
-1. `npm run dev`
-2. Open the page in a browser.
-3. Server console:
-
+```bash
+npm install
+npm run dev
 ```
-SyntaxError: Unexpected closing tag ":svg:foreignObject"
-    at ...prettier...
+
+1. Open the printed local URL in a browser.
+2. Observe the dev-server console:
+
+   ```
+   SyntaxError: Unexpected closing tag ":svg:foreignObject"
+       at Object.parse (.../node_modules/prettier/plugins/html.mjs:…)
+       at format    (.../node_modules/prettier/index.mjs:…)
+       at render:response hook
+         (.../node_modules/@nuxt/hints/dist/runtime/html-validate/nitro.plugin.js:37)
+   ```
+
+3. The page still renders — the throw happens *after* SSR — but the
+   html-validate report for the page is never stored, the devtools panel
+   stays empty, and the console is flooded on every navigation.
+
+## Expected behaviour
+
+A page containing `<svg><foreignObject>…</foreignObject></svg>` does not
+prevent html-validate from running. Either prettier's failure is caught
+and the validator falls back to unformatted HTML, or the formatter is
+skipped entirely (html-validate accepts both).
+
+## Actual behaviour
+
+The `render:response` Nitro hook throws and the validation pipeline halts
+for every page that contains `<foreignObject>`. The only workaround is
+turning the feature off (`hints.features.htmlValidate: false`), which
+also disables every other validation rule.
+
+## Root cause
+
+`node_modules/@nuxt/hints/dist/runtime/html-validate/nitro.plugin.js`:
+
+```js
+import { HtmlValidate } from 'html-validate'
+import { format } from 'prettier/standalone'
+import html from 'prettier/parser-html'
+// …
+nitro.hooks.hook('render:response', async (response, { event }) => {
+  if (typeof response.body === 'string' && /* …html content-type… */) {
+    const formattedBody = await format(response.body, {
+      plugins: [html],
+      parser: 'html',                       // ← throws on <foreignObject>
+    })
+    const results = await validator.validateString(formattedBody)
+    // …
+  }
+})
 ```
 
-The page still renders (the error happens *after* SSR), but the hint feature is unusable and the dev-server console is flooded.
+There is no `try/catch` around the `format(…)` call. When prettier throws
+(because its HTML parser does not handle SVG → HTML namespace
+transitions), the entire response hook fails, the report is never
+written, and Nitro logs the error on every render.
 
-## Why it fails
+The formatter is purely cosmetic — html-validate accepts the original
+unformatted HTML directly via `validator.validateString(response.body)`.
 
-`@nuxt/hints` formats the SSR HTML with prettier before handing it to html-validate. Prettier's HTML parser does not handle SVG↔HTML namespace transitions; `<foreignObject>` (which holds HTML inside an SVG) is the canonical case.
+## User-side workaround
 
-`foreignObject` is the only practical way to get HTML-namespaced markup (real `<img srcset>` density picking, real DOM text wrapping) inside an SVG container — common for portrait clippers and SVG-clipped content blocks.
+```ts
+// nuxt.config.ts
+hints: {
+  features: {
+    htmlValidate: false,
+  },
+},
+```
 
-## Workaround
+This disables the entire feature. There is no per-page or per-rule
+opt-out, so the workaround costs every other validation check the project
+would otherwise get.
 
-Set `hints.features.htmlValidate: false`. This disables HTML validation entirely, since the formatter and the validator are coupled.
+## Related upstream activity
 
-## Ask
+- PR [`nuxt/hints#253`](https://github.com/nuxt/hints/pull/253) —
+  *"feat: html-validate integration"* (merged 2026-03-04, introduced the
+  plugin shown above).
+- PR [`#338`](https://github.com/nuxt/hints/pull/338) —
+  *"chore(deps): update dependency html-validate to v11"* (open). Bumping
+  html-validate does not address the formatter crash; the bug is in the
+  prettier step before the validator runs.
 
-Either:
+No existing issue covers `<foreignObject>` or the prettier wrapping
+specifically.
 
-1. Wrap the `prettier.format` call in try/catch and fall through to unformatted HTML for the validator, **or**
-2. Skip prettier entirely — html-validate accepts unformatted HTML and the prettifying is purely cosmetic for the dev-time output.
-
-## Versions
+## Environment
 
 - `nuxt@4.4.6`
 - `@nuxt/hints@1.1.2`
+- `typescript@6.0.3`
+- Node.js ≥ 20.19
