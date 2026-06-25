@@ -16,8 +16,13 @@ common shape for SVG-clipped portraits.
 
 ```bash
 npm install
-npm run dev
+npm run reproduce
 ```
+
+`npm run reproduce` calls `prettier.format(..., { parser: 'html' })` exactly
+as the plugin does and prints the thrown error (the StackBlitz start command).
+
+For the full end-to-end path run `npm run dev` instead:
 
 1. Open the printed local URL in a browser.
 2. The page response is `HTTP 500`.
@@ -49,8 +54,8 @@ the only available user-side workaround is turning the entire feature off
 
 ## Root cause
 
-`node_modules/@nuxt/hints/dist/runtime/html-validate/nitro.plugin.js` lines
-around 37:
+`node_modules/@nuxt/hints/dist/runtime/html-validate/nitro.plugin.js`
+(import on lines 6-7, hook on line 35, the failing `format(...)` on line 37):
 
 ```js
 import { HtmlValidate } from 'html-validate'
